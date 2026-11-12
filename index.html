@@ -45,7 +45,7 @@ button{cursor:pointer}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .wrap{max-width:560px;margin:0 auto;padding:0 16px 132px}
 header.top{display:flex;align-items:center;justify-content:space-between;padding:18px 0 6px}
-header.top h1{font:700 15px/1 var(--display);margin:0;color:var(--muted);letter-spacing:.01em}
+header.top h1{font:700 15px/1 var(--display);margin:0;color:var(--muted);letter-spacing:.01em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .icon-btn{background:none;border:1px solid var(--line);border-radius:12px;width:44px;height:44px;display:grid;place-items:center;color:var(--ink)}
 .icon-btn svg{width:22px;height:22px}
 .period-nav{display:flex;align-items:center;gap:10px}
@@ -255,16 +255,76 @@ function normalize(o){
   var cutoff=todayNum()-400; o.entries=o.entries.filter(function(e){return e.date>=cutoff});
   return o;
 }
-function readLocal(){try{var r=localStorage.getItem(KEY);return r?JSON.parse(r):null}catch(e){return null}}
+/* ---------- profiles: each one has its own full copy of the data ---------- */
+var PKEY="ppb.profiles", AKEY="ppb.active";
+var PF={active:"main",list:[{id:"main",name:"Main"}]};
+function dataKey(id){return id==="main"?KEY:KEY+"."+id}
+function docFor(id){return store.db.doc("data/users/"+store.uid+"/"+(id==="main"?"budget":"budget_"+id))}
+function metaDoc(){return store.db.doc("data/users/"+store.uid+"/profiles")}
+function profName(id){var f=PF.list.filter(function(x){return x.id===id})[0];return f?f.name:""}
+function loadProfiles(){
+  try{
+    var l=JSON.parse(localStorage.getItem(PKEY)||"null"), a=localStorage.getItem(AKEY);
+    if(Array.isArray(l)){l=l.filter(function(x){return x&&x.id&&x.name});if(l.length)PF.list=l}
+    PF.active=PF.list.some(function(x){return x.id===a})?a:PF.list[0].id;
+  }catch(e){}
+}
+function saveProfiles(){
+  try{localStorage.setItem(PKEY,JSON.stringify(PF.list));localStorage.setItem(AKEY,PF.active)}catch(e){}
+  if(store.kind==="db")metaDoc().set({json:JSON.stringify(PF.list),updated:Date.now()}).catch(function(){store.failed=true});
+}
+function readLocal(){try{var r=localStorage.getItem(dataKey(PF.active));return r?JSON.parse(r):null}catch(e){return null}}
 function save(){
-  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+  try{localStorage.setItem(dataKey(PF.active),JSON.stringify(S))}catch(e){}
   dirty=true; clearTimeout(saveT); saveT=setTimeout(flush,500);
 }
 function flush(){
   if(store.kind!=="db"||!dirty)return;
   if(saving){saveT=setTimeout(flush,300);return}
   saving=true; dirty=false;
-  store.doc.set({json:JSON.stringify(S),updated:Date.now()}).catch(function(){store.failed=true}).then(function(){saving=false;if(dirty)flush()});
+  docFor(PF.active).set({json:JSON.stringify(S),updated:Date.now()}).catch(function(){store.failed=true}).then(function(){saving=false;if(dirty)flush()});
+}
+/* Write any pending change to the profile we're leaving, right now. */
+function persistNow(){
+  clearTimeout(saveT);
+  if(store.kind==="db"&&dirty){dirty=false;docFor(PF.active).set({json:JSON.stringify(S),updated:Date.now()}).catch(function(){store.failed=true})}
+}
+function pullActive(){
+  var id=PF.active;
+  return docFor(id).get().then(function(snap){
+    if(PF.active!==id)return;
+    if(snap.exists&&snap.data()&&snap.data().json){
+      try{S=normalize(JSON.parse(snap.data().json));try{localStorage.setItem(dataKey(id),JSON.stringify(S))}catch(e){};render()}catch(e){}
+    }else{dirty=true;flush()}
+  });
+}
+function activate(id){
+  PF.active=id; ui.refDay=todayNum();
+  try{localStorage.setItem(AKEY,id)}catch(e){}
+  S=normalize(readLocal());
+  try{localStorage.setItem(dataKey(id),JSON.stringify(S))}catch(e){}
+  render();
+  if(store.kind==="db")pullActive().catch(function(){});
+}
+function swapProfile(id){if(id===PF.active)return;persistNow();activate(id)}
+function addProfile(name,copy){
+  var id=uid(), d;
+  if(copy){d=JSON.parse(JSON.stringify(S));d.entries=[];d.paid={}}
+  else{d=seed();d.bills=[]}
+  try{localStorage.setItem(dataKey(id),JSON.stringify(d))}catch(e){}
+  PF.list.push({id:id,name:name});
+  persistNow(); saveProfiles(); activate(id);
+}
+function deleteProfile(id){
+  if(PF.list.length<2)return;
+  var wasActive=(id===PF.active), d=null;
+  if(store.kind==="db"){try{d=docFor(id)}catch(e){}}
+  PF.list=PF.list.filter(function(x){return x.id!==id});
+  try{localStorage.removeItem(dataKey(id))}catch(e){}
+  if(d){try{var r=typeof d.delete==="function"?d.delete():d.set({json:"",updated:Date.now()});if(r&&r.catch)r.catch(function(){})}catch(e){}}
+  if(wasActive){clearTimeout(saveT);dirty=false;PF.active=PF.list[0].id}
+  saveProfiles();
+  if(wasActive)activate(PF.active);
 }
 function initStore(){
   var c=window.claude;
@@ -273,12 +333,18 @@ function initStore(){
     var db=r[0],user=r[1]; if(!db||!user)return;
     return user.id().then(function(id){
       if(!id)return;
-      var doc=db.doc("data/users/"+id+"/budget");
-      return doc.get().then(function(snap){
-        store={kind:"db",doc:doc};
-        if(snap.exists&&snap.data()&&snap.data().json){
-          try{S=normalize(JSON.parse(snap.data().json));try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){};render()}catch(e){}
-        }else{dirty=true;flush()}
+      var tmp={kind:"db",db:db,uid:id};
+      return tmp.db.doc("data/users/"+id+"/profiles").get().then(function(ms){
+        store=tmp;
+        var l=null;
+        if(ms.exists&&ms.data()&&ms.data().json){try{l=JSON.parse(ms.data().json)}catch(e){}}
+        if(Array.isArray(l)&&l.length){
+          PF.list=l.filter(function(x){return x&&x.id&&x.name});
+          if(!PF.list.some(function(x){return x.id===PF.active}))PF.active=PF.list[0].id;
+          try{localStorage.setItem(PKEY,JSON.stringify(PF.list));localStorage.setItem(AKEY,PF.active)}catch(e){}
+          if(!readLocal()){S=normalize(null);if(PF.active!=="main"){S.bills=[]}}
+        }else{saveProfiles()}
+        return pullActive();
       });
     });
   }).catch(function(){});
@@ -512,7 +578,7 @@ function viewCardsLoans(){
 
 function render(){
   var titles={period:"This Pay Period",spend:"Spending",bills:"Master Bill List",cards:"Cards & Loans"};
-  document.getElementById("title").textContent=titles[ui.tab];
+  document.getElementById("title").textContent=titles[ui.tab]+(PF.list.length>1?" · "+profName(PF.active):"");
   var views={period:viewPeriod,spend:viewSpend,bills:viewBills,cards:viewCardsLoans};
   document.getElementById("app").innerHTML=views[ui.tab]();
   var tabs=[["period","This Period"],["spend","Spending"],["bills","All Bills"],["cards","Cards & Loans"]];
@@ -760,6 +826,31 @@ function columnsSheet(tableKey){
   };
 }
 
+function profileSheet(mode){
+  var cur=PF.list.filter(function(x){return x.id===PF.active})[0];
+  if(mode==="delete"){
+    openSheet('<h4>Delete Profile</h4><p class="sub">Delete \u201c'+esc(cur.name)+'\u201d and everything in it? This can\'t be undone, so save a backup first if you might want it back.</p>'
+      +'<div class="actions"><button class="btn" id="cancel">Cancel</button><button class="btn danger" id="doDel" style="flex:1">Delete Profile</button></div>');
+    document.getElementById("cancel").onclick=closeSheet;
+    document.getElementById("doDel").onclick=function(){var n=cur.name;deleteProfile(cur.id);closeSheet();toast("Deleted "+n)};
+    return;
+  }
+  var isNew=mode==="new";
+  openSheet('<h4>'+(isNew?"New Profile":"Rename Profile")+'</h4>'
+    +'<div class="field"><label for="pName">Profile Name</label><input id="pName" value="'+(isNew?"":esc(cur.name))+'" autocomplete="off" maxlength="30" placeholder="Joint Account"></div>'
+    +(isNew?'<div class="field"><label for="pStart">Start With</label><select id="pStart">'+options([["blank","A Blank Profile"],["copy","A Copy of This Profile, Without Spending"]],"blank")+'</select></div>':'')
+    +'<div class="actions"><button class="btn" id="cancel">Cancel</button><button class="btn primary" id="pSave">Save</button></div>');
+  document.getElementById("cancel").onclick=closeSheet;
+  document.getElementById("pSave").onclick=function(){
+    var name=val("pName").trim();
+    if(!name){toast("Add a profile name");return}
+    var dupe=PF.list.some(function(x){return x.name.toLowerCase()===name.toLowerCase()&&(isNew||x.id!==cur.id)});
+    if(dupe){toast("That name is already in use");return}
+    if(isNew){addProfile(name,val("pStart")==="copy");closeSheet();toast("Switched to "+name)}
+    else{cur.name=name;saveProfiles();closeSheet();render();toast("Profile renamed")}
+  };
+}
+
 function settingsSheet(){
   var s=S.settings, days=[];for(var i=1;i<=31;i++)days.push([i,i===31?"31st (or Last Day)":ord(i)]);
   var wds=WD.map(function(w,i){return [i,w]});
@@ -772,6 +863,9 @@ function settingsSheet(){
     +'<div class="field"><label for="sBal">Checking Account Balance (Optional)</label><input id="sBal" inputmode="decimal" value="'+(s.checkingBalance||"")+'" placeholder="0.00"><div class="hint">Update this whenever you check your bank app — it\'s not linked to your bank.</div></div>'
     +'<div class="actions"><button class="btn" id="cancel">Cancel</button><button class="btn primary" id="saveSet">Save</button></div>'
     +'<div class="divider"></div>'
+    +'<div class="field"><label for="sProf">Swap Profile</label><select id="sProf">'+options(PF.list.map(function(x){return [x.id,x.name]}).concat([["__new","+ New Profile"]]),PF.active)+'</select>'
+    +'<div class="actions" style="margin-top:8px"><button class="btn" id="profRename">Rename</button>'+(PF.list.length>1?'<button class="btn danger" id="profDelete">Delete</button>':'')+'</div>'
+    +'<div class="hint">Each profile keeps its own bills, cards, loans and spending. Settings, backup and restore apply to the current profile.</div></div>'
     +'<div class="field"><label>Backup</label><div class="actions" style="margin-top:0"><button class="btn" id="exp">Save Backup File</button><button class="btn" id="imp">Restore From File</button></div>'
     +'<input type="file" id="impFile" accept=".json,application/json" hidden>'
     +'<div class="hint">'+(store.kind==="db"?"Your data is saved privately to your account.":"Your data is saved on this device only. Save a backup now and then.")+'</div></div>'
@@ -791,6 +885,13 @@ function settingsSheet(){
     s.day1=+val("sD1"); s.day2=+val("sD2"); s.checkingBalance=isNaN(n)||n<0?0:Math.round(n*100)/100;
     save();closeSheet();render();
   };
+  document.getElementById("sProf").addEventListener("change",function(){
+    var v=val("sProf");
+    if(v==="__new"){profileSheet("new");return}
+    swapProfile(v);closeSheet();toast("Switched to "+profName(v));
+  });
+  document.getElementById("profRename").onclick=function(){profileSheet("rename")};
+  if(PF.list.length>1)document.getElementById("profDelete").onclick=function(){profileSheet("delete")};
   document.getElementById("exp").onclick=function(){
     var fname="budget-backup-"+isoOf(todayNum())+".json", json=JSON.stringify(S,null,2);
     var c=window.claude&&window.claude.use;
@@ -852,9 +953,10 @@ document.addEventListener("click",function(e){
 document.addEventListener("keydown",function(e){if(e.key==="Escape")closeSheet()});
 
 /* ---------- start ---------- */
+loadProfiles();
 var local=readLocal();
 S=normalize(local||null);
-if(!local){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+if(!local){try{localStorage.setItem(dataKey(PF.active),JSON.stringify(S))}catch(e){}}
 render();
 initStore();
 })();
