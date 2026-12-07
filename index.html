@@ -414,7 +414,7 @@ function applyPayment(balance,apr,payment){
 var COLS={
   period:[{k:"bill",label:"Bill",align:"left"},{k:"amount",label:"Amount",align:"num"},{k:"due",label:"Due",align:"num"}],
   spend:[{k:"date",label:"Date",align:"left"},{k:"what",label:"What",align:"left"},{k:"amount",label:"Amount",align:"num"}],
-  bills:[{k:"desc",label:"Description",align:"left"},{k:"amount",label:"Amount Due",align:"num"},{k:"due",label:"Due Date",align:"num"}],
+  bills:[{k:"desc",label:"Description",align:"left"},{k:"amount",label:"Amount Due",align:"num"},{k:"due",label:"Due Date",align:"num"},{k:"from",label:"Paid From",align:"left"}],
   cards:[{k:"desc",label:"Description",align:"left"},{k:"balance",label:"Balance",align:"num"},{k:"limit",label:"Limit",align:"num"},{k:"apr",label:"APR",align:"num"},{k:"pay",label:"Monthly Payment",align:"num"},{k:"due",label:"Due Date",align:"num"},{k:"interest",label:"Est. Interest",align:"num"}],
   loans:[{k:"desc",label:"Description",align:"left"},{k:"initial",label:"Initial Balance",align:"num"},{k:"balance",label:"Balance Remaining",align:"num"},{k:"amount",label:"Amount Due",align:"num"},{k:"due",label:"Due Date",align:"num"},{k:"apr",label:"Interest Rate",align:"num"},{k:"payoff",label:"Est. Payoff Date",align:"num"}]
 };
@@ -458,7 +458,7 @@ function viewPeriod(){
     if(i.date<P.today)paidCell='';
     else if(i.paid)paidCell='<button class="paid-btn on" data-paid="'+key+'" aria-pressed="true">✓ Paid Early</button>';
     else paidCell='<button class="paid-btn" data-paid="'+key+'" aria-pressed="false">Paid Early</button>';
-    var cellMap={bill:nm+(paidCell?'<div class="paid-row">'+paidCell+'</div>':''),amount:money(i.bill.amount),due:fmtDate(i.date,true)+(i.raw!==i.date?'<div class="small">Falls on '+fmtDate(i.raw,true)+'</div>':'')};
+    var cellMap={bill:nm+(i.bill.from?'<div class="small">Paid from '+esc(i.bill.from)+'</div>':'')+(paidCell?'<div class="paid-row">'+paidCell+'</div>':''),amount:money(i.bill.amount),due:fmtDate(i.date,true)+(i.raw!==i.date?'<div class="small">Falls on '+fmtDate(i.raw,true)+'</div>':'')};
     return tdRow(pCols,cellMap,(i.date<P.today||i.paid)?' class="past"':'');
   }).join("");
   var table=P.items.length
@@ -530,7 +530,7 @@ function viewBills(){
     var src=b.isCard?"From Cards":b.isLoan?"From Loans":"";
     name=src?nm+'<div class="small">'+src+'</div>':nm;
     var attr=b.isCard?' data-card="1"':b.isLoan?' data-loan="1"':' data-bill="1"';
-    var cellMap={desc:name,amount:money(b.amount),due:due};
+    var cellMap={desc:name,amount:money(b.amount),due:due,from:b.from?esc(b.from):'<span class="small">—</span>'};
     return tdRow(bCols,cellMap,' data-edit="'+b.id+'"'+attr);
   }).join("");
   var tbl=list.length
@@ -604,14 +604,23 @@ function openSheet(inner){
 function val(id){return document.getElementById(id).value}
 function options(arr,sel){return arr.map(function(o){return '<option value="'+o[0]+'"'+(String(o[0])===String(sel)?' selected':'')+'>'+esc(o[1])+'</option>'}).join("")}
 
+function fromChoices(){
+  var seen={}, out=[];
+  function add(n){n=(n||"").trim();if(n&&!seen[n.toLowerCase()]){seen[n.toLowerCase()]=1;out.push(n)}}
+  add("Checking");
+  S.cards.forEach(function(k){add(k.name)});
+  S.bills.forEach(function(b){add(b.from)});
+  return out;
+}
 function billSheet(id){
-  var b=id?S.bills.filter(function(x){return x.id===id})[0]:{name:"",amount:"",day:1,freq:"monthly",month:0,url:""};
+  var b=id?S.bills.filter(function(x){return x.id===id})[0]:{name:"",amount:"",day:1,freq:"monthly",month:0,url:"",from:""};
   var days=[];for(var i=1;i<=31;i++)days.push([i,ord(i)]);
   var months=MO.map(function(m,i){return [i,m]});
   openSheet('<h4>'+(id?"Edit Bill":"Add Bill")+'</h4>'
     +'<div class="field"><label for="bName">Description</label><input id="bName" value="'+esc(b.name)+'" autocomplete="off" placeholder="Internet"></div>'
     +'<div class="field"><label for="bLink">Link (Optional)</label><input id="bLink" type="url" value="'+esc(b.url||"")+'" autocomplete="off" placeholder="https://…" inputmode="url"><div class="hint">Opens from the bill\'s name. A website works, or an app\'s own link (e.g. venmo://, chase://) opens straight into that app on your phone.</div></div>'
     +'<div class="field"><label for="bAmt">Amount Due</label><input id="bAmt" inputmode="decimal" value="'+(b.amount===""?"":b.amount)+'" placeholder="0.00"></div>'
+    +'<div class="field"><label for="bFrom">Paid From (Optional)</label><input id="bFrom" list="bFromList" value="'+esc(b.from||"")+'" autocomplete="off" placeholder="Checking, a card, another account"><datalist id="bFromList">'+fromChoices().map(function(n){return '<option value="'+esc(n)+'">'}).join("")+'</datalist><div class="hint">Pick a suggestion or type any card or account name.</div></div>'
     +'<div class="field"><label for="bFreq">Repeats</label><select id="bFreq">'+options([["monthly","Every Month"],["yearly","Once a Year"]],b.freq)+'</select></div>'
     +'<div class="row2"><div class="field" id="mWrap"><label for="bMonth">Month</label><select id="bMonth">'+options(months,b.month)+'</select></div>'
     +'<div class="field"><label for="bDay">Due on the</label><select id="bDay">'+options(days,b.day)+'</select></div></div>'
@@ -624,7 +633,7 @@ function billSheet(id){
     if(!name){toast("Add a description");return}
     if(isNaN(amt)||amt<0){toast("Enter the amount due");return}
     if(url&&!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url))url="https://"+url;
-    var rec={name:name,amount:Math.round(amt*100)/100,freq:val("bFreq"),month:+val("bMonth"),day:+val("bDay"),url:url};
+    var rec={name:name,amount:Math.round(amt*100)/100,freq:val("bFreq"),month:+val("bMonth"),day:+val("bDay"),url:url,from:val("bFrom").trim()};
     if(id){Object.assign(b,rec)}else{rec.id=uid();S.bills.push(rec)}
     save();closeSheet();render();
   };
