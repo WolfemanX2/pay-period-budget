@@ -412,7 +412,7 @@ function applyPayment(balance,apr,payment){
 
 /* ---------- table columns (user-reorderable) ---------- */
 var COLS={
-  period:[{k:"bill",label:"Bill",align:"left"},{k:"amount",label:"Amount",align:"num"},{k:"due",label:"Due",align:"num"}],
+  period:[{k:"bill",label:"Bill",align:"left"},{k:"amount",label:"Amount",align:"num"},{k:"due",label:"Due",align:"num"},{k:"from",label:"Paid From",align:"left"}],
   spend:[{k:"date",label:"Date",align:"left"},{k:"what",label:"What",align:"left"},{k:"amount",label:"Amount",align:"num"}],
   bills:[{k:"desc",label:"Description",align:"left"},{k:"amount",label:"Amount Due",align:"num"},{k:"due",label:"Due Date",align:"num"},{k:"from",label:"Paid From",align:"left"}],
   cards:[{k:"desc",label:"Description",align:"left"},{k:"balance",label:"Balance",align:"num"},{k:"limit",label:"Limit",align:"num"},{k:"apr",label:"APR",align:"num"},{k:"pay",label:"Monthly Payment",align:"num"},{k:"due",label:"Due Date",align:"num"},{k:"interest",label:"Est. Interest",align:"num"}],
@@ -458,7 +458,7 @@ function viewPeriod(){
     if(i.date<P.today)paidCell='';
     else if(i.paid)paidCell='<button class="paid-btn on" data-paid="'+key+'" aria-pressed="true">✓ Paid Early</button>';
     else paidCell='<button class="paid-btn" data-paid="'+key+'" aria-pressed="false">Paid Early</button>';
-    var cellMap={bill:nm+(i.bill.from?'<div class="small">Paid from '+esc(i.bill.from)+'</div>':'')+(paidCell?'<div class="paid-row">'+paidCell+'</div>':''),amount:money(i.bill.amount),due:fmtDate(i.date,true)+(i.raw!==i.date?'<div class="small">Falls on '+fmtDate(i.raw,true)+'</div>':'')};
+    var cellMap={bill:nm+(paidCell?'<div class="paid-row">'+paidCell+'</div>':''),amount:money(i.bill.amount),from:i.bill.from?esc(i.bill.from):'<span class="small">—</span>',due:fmtDate(i.date,true)+(i.raw!==i.date?'<div class="small">Falls on '+fmtDate(i.raw,true)+'</div>':'')};
     return tdRow(pCols,cellMap,(i.date<P.today||i.paid)?' class="past"':'');
   }).join("");
   var table=P.items.length
