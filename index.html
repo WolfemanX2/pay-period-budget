@@ -466,11 +466,27 @@ function viewPeriod(){
     : '<div class="panel"><div class="empty">No bills fall in this pay period.</div></div>';
   var manual=S.cats.filter(function(c){return !c.auto});
   var remaining=manual.reduce(function(t,c){return t+Math.max(0,(c.budget||0)-spentIn(c.id,P))},0);
-  var left=s.checkingBalance-P.due-remaining;
+  var chkDue=0, other={}, otherOrder=[];
+  P.items.forEach(function(i){
+    var f=(i.bill.from||"").trim();
+    if(!f||f.toLowerCase()==="checking"){chkDue+=i.bill.amount;return}
+    var k=f.toLowerCase();
+    if(!other[k]){other[k]={name:f,count:0,total:0};otherOrder.push(k)}
+    other[k].count++;other[k].total+=i.bill.amount;
+  });
+  chkDue=Math.round(chkDue*100)/100;
+  var methods=otherOrder.map(function(k){return other[k]}).sort(function(a,b){return b.total-a.total||a.name.localeCompare(b.name)});
+  var methodsSec=methods.length
+    ? '<section><h3>Bills From Other Accounts</h3><p class="sub">This period\'s bills paid from somewhere other than checking. These aren\'t subtracted from Left in Checking.</p><div class="panel" style="overflow-x:auto"><table><thead><tr><th>Paid From</th><th class="num">Bills</th><th class="num">Total</th></tr></thead><tbody>'
+      +methods.map(function(m){return '<tr><td>'+esc(m.name)+'</td><td class="num">'+m.count+'</td><td class="num">'+money(m.total)+'</td></tr>'}).join("")
+      +(methods.length>1?'<tr><td><strong>All Other Accounts</strong></td><td class="num">'+methods.reduce(function(t,m){return t+m.count},0)+'</td><td class="num"><strong>'+money(methods.reduce(function(t,m){return t+m.total},0))+'</strong></td></tr>':'')
+      +'</tbody></table></div></section>'
+    : '';
+  var left=s.checkingBalance-chkDue-remaining;
   var ledger=(s.checkingBalance>0&&P.isCurrent)
-    ? '<section><h3>Checking Account</h3><p class="sub">Your balance minus this period\'s total bills and what\'s left of your non-transferred budgets. Categories that move to another account on payday aren\'t subtracted — that money is already gone from checking.</p><ul class="ledger panel">'
+    ? '<section><h3>Checking Account</h3><p class="sub">Your balance minus this period\'s bills paid from checking (or with no account set) and what\'s left of your non-transferred budgets. Categories that move to another account on payday aren\'t subtracted — that money is already gone from checking.</p><ul class="ledger panel">'
       +'<li><span>Checking Balance</span><span class="num">'+money(s.checkingBalance)+'</span></li>'
-      +'<li><span>Bills Total</span><span class="num">−'+money(P.due)+'</span></li>'
+      +'<li><span>Bills Paid From Checking</span><span class="num">−'+money(chkDue)+'</span></li>'
       +(manual.length?'<li><span>'+esc(manual.map(function(c){return c.name}).join(", "))+' Left to Spend</span><span class="num">−'+money(remaining)+'</span></li>':'')
       +'<li class="total"><span>Left in Checking</span><span class="num'+(left<0?' neg':'')+'">'+money(left)+'</span></li></ul></section>'
     : '';
@@ -490,6 +506,7 @@ function viewPeriod(){
     +'<button class="icon-btn" data-period="next" aria-label="Next Pay Period">'+chev("next")+'</button></div>'
     +runway
     +'<section><div class="sec-head"><h3>Bills Due This Pay Period</h3>'+colsBtn("period")+'</div><p class="sub">'+money(P.due)+' total'+(P.coming>0?' · '+money(P.coming)+' still to come':'')+'</p>'+table+'</section>'
+    +methodsSec
     +ledger;
 }
 
